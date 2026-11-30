@@ -5,7 +5,7 @@ si una fuente falla o cambia de formato, termina con error (GitHub te avisa) y d
 Uso:  python3 update_results.py            (actualiza results.json)
       python3 update_results.py --dry-run  (muestra lo que leyó, sin escribir)
       python3 update_results.py --file P3.html --game FL:p3   (prueba con un archivo local)"""
-import re, sys, json, os, html, argparse, datetime, urllib.request
+import re, sys, json, os, html, time, argparse, datetime, urllib.request
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,7 @@ SESS = {'FL': {'midday': 'M', 'evening': 'E'}, 'GA': {'midday': 'M', 'evening': 
 MONTHS = {m: i + 1 for i, m in enumerate('January February March April May June July August September October November December'.split())}
 DATE_RE = re.compile(r'(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+(' + '|'.join(MONTHS) + r')\s+(\d{1,2}),?\s+(\d{4})')
 NAME_RE = re.compile(r'\b(Midday|Evening|Night)\b', re.I)
+TIME_RE = re.compile(r'\b\d{1,2}:\d{2}\s*(?:[AaPp]\.?[Mm]\.?)?')   # horas como "1:30 PM": no son cifras del número
 
 class Txt(HTMLParser):
     def __init__(s): super().__init__(); s.t = []; s.skip = 0
@@ -45,7 +46,7 @@ def parse(text, st, n):
         for j, nm in enumerate(names):
             se = SESS[st].get(nm.group(1).lower())
             part = seg[nm.end(): names[j + 1].start() if j + 1 < len(names) else len(seg)]
-            digs = re.findall(r'(?<![\d.])\d(?![\d.])', part)[:n]
+            digs = re.findall(r'(?<![\d.])\d(?![\d.])', TIME_RE.sub(' ', part))[:n]
             if se and len(digs) == n:
                 out.setdefault((date, se), ''.join(digs))
     return out
@@ -56,8 +57,14 @@ def valid_date(s):
 
 def fetch(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept': 'text/html,*/*'})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode('utf-8', 'replace')
+    err = None
+    for i in range(3):   # la página a veces no contesta: se reintenta
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return r.read().decode('utf-8', 'replace')
+        except Exception as e:
+            err = e; time.sleep(3 * (i + 1))
+    raise err
 
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--dry-run', action='store_true')
