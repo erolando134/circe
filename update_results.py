@@ -55,7 +55,7 @@ def valid_date(s):
     except ValueError: return False
 
 def fetch(url):
-    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (CIRCE results bot)'})
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept': 'text/html,*/*'})
     with urllib.request.urlopen(req, timeout=30) as r:
         return r.read().decode('utf-8', 'replace')
 
@@ -69,9 +69,13 @@ def main():
         n = 3 if g == 'p3' else 4
         try:
             h = open(url, encoding='utf-8').read() if a.file else fetch(url)
-            rows = parse(to_text(h), st, n)
+            txt = to_text(h)
+            rows = parse(txt, st, n)
+            if not rows:
+                i = txt.find('Midday'); print('MUESTRA DEL TEXTO (para ajustar el lector):', txt[max(0, i - 200): i + 400] if i >= 0 else txt[:600])
             if not rows: raise ValueError('no se reconoció ningún resultado (¿cambió el formato?)')
             print('%s %s: %d resultados leídos (más reciente: %s)' % (st, g, len(rows), max(k[0] for k in rows)))
+            for k in sorted(rows, reverse=True)[:3]: print('   muestra:', k, rows[k])
             for (d, se), v in rows.items():
                 if not valid_date(d) or d > today: continue
                 found.setdefault((st, d, se), {})[g] = v
