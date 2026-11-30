@@ -941,6 +941,21 @@ function feedMsg(){
   if(feedInfo.rej)t+=' '+feedInfo.rej+' fila(s) inválidas o repetidas se descartaron.';
   return t;
 }
+function lastCard(){
+  let h='<section class="card"><div><h2>Últimos números salidos</h2><p class="hint">Los resultados más recientes de cada lotería: el número completo y sus tres pares (Fijo, Corrido 1 y Corrido 2).</p></div>';
+  for(const s of ['FL','GA']){
+    const L=draws(s).filter(d=>d.p3||d.p4).slice(-5).reverse();
+    h+='<h3>'+STN[s]+'</h3><div class="list">'+(L.length?'':'<p class="hint">Todavía no hay resultados.</p>');
+    for(const d of L){
+      h+='<div class="item"><div class="top"><span>'+sessName(s,d.se)+' · '+fS(d.date)+'</span></div><div class="chips">'
+        +(d.p3?'<div class="pk"><b style="color:var(--ink);letter-spacing:.08em">'+d.p3+'</b><small>'+GAMEN[s][0]+'</small></div>':'')
+        +(d.p4?'<div class="pk"><b style="color:var(--ink);letter-spacing:.08em">'+d.p4+'</b><small>'+GAMEN[s][1]+'</small></div>':'')
+        +pairsOf(d).map((x,k)=>x==null?'':'<div class="pk">'+ball(x,'sm')+'<small>'+SLOTN[k]+'</small></div>').join('')+'</div></div>';
+    }
+    h+='</div>';
+  }
+  return h+'</section>';
+}
 function schedCard(withStudy){
   let h='<section class="card"><div><h2>Próximas salidas</h2><p class="hint">Sorteos programados de Florida y Georgia, en hora del Este y en tu hora. Cada resultado que registres o que llegue en la actualización entra en las estadísticas y en el estudio de los siguientes.</p></div>';
   for(const s of ['FL','GA']){
@@ -1126,6 +1141,7 @@ function tabForecast(){
   const xk=xcheckSafe(s,tg.se);
   return (missing?'<div class="banner">El último resultado guardado es del '+fS(lastD.date)+' ('+sessName(s,lastD.se)+'). Si ya salieron sorteos más recientes, regístralos en la pestaña Registrar: CIRCE aprende de cada uno y afina el pronóstico.</div>':'')
   +(flash?'<div class="flash">'+flash+'</div>':'')
+  +lastCard()
   +schedCard(false)
   +'<section class="card hero"><div><h2>Tus 6 pares para '+STN[s]+'</h2><p class="hint">Sorteo: '+sessName(s,tg.se)+' · '+fS(tg.date)+' · '+fT(SESS[s][tg.se][1])+' (hora del Este)</p></div>'
   +(xk.ok?'<div class="six">'+f.six.map((x,i)=>'<div class="pk">'+ball(x.n,'big')+'<b>'+num(x.q*100,1)+'%</b><small>'+x.tag+(x.tag?' · ':'')+xk.votes[i]+'/'+xk.eng.length+'</small></div>').join('')+'</div>':'<div class="banner">Pronóstico retenido: '+xk.why+'</div>')
