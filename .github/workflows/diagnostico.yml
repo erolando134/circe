@@ -1,0 +1,43 @@
+name: Diagnostico
+on:
+  workflow_dispatch:
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probar fuentes
+        run: |
+          python3 - <<'PY'
+          import urllib.request, time, re
+          from concurrent.futures import ThreadPoolExecutor
+          URLS = [
+            "https://www.lottery.net/florida/pick-3/numbers",
+            "https://www.lotteryusa.com/florida/pick-3/",
+            "https://www.lotteryusa.com/florida/pick-4/",
+            "https://www.lotteryusa.com/georgia/cash-3/",
+            "https://www.lotteryusa.com/georgia/cash-4/",
+            "https://www.lotteryvalley.com/florida/past-results",
+            "https://www.lotteryvalley.com/georgia/past-results",
+            "https://lotteryguru.com/united-states-lottery-results/us-pick-4",
+            "https://www.floridalottery.com/games/winning-numbers",
+            "https://files.floridalottery.com/exptkt/pick4_winning-numbers-history.pdf",
+            "https://files.floridalottery.com/exptkt/pick3_winning-numbers-history.pdf",
+            "https://www.galottery.com/",
+            "https://www.ajc.com/news/georgia-news/",
+            "https://www.lotteryextreme.com/",
+          ]
+          UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36", "Accept": "text/html,*/*"}
+          def probe(u):
+              t = time.time()
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(u, headers=UA), timeout=15)
+                  b = r.read(400000)
+                  s = b.decode("utf-8", "replace")
+                  m = re.search(r"(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,? +[A-Z][a-z]+ +\d{1,2},? +\d{4}", s)
+                  return "%s\n   OK %s · %.1fs · %d bytes · %s · fecha de ejemplo: %s" % (u, r.status, time.time() - t, len(b), r.headers.get("content-type", "?"), m.group(0) if m else "ninguna")
+              except Exception as e:
+                  return "%s\n   FALLO %s · %.1fs" % (u, str(e)[:100], time.time() - t)
+          with ThreadPoolExecutor(8) as ex:
+              for line in ex.map(probe, URLS):
+                  print(line)
+          PY
