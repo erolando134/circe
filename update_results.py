@@ -12,8 +12,10 @@ from zoneinfo import ZoneInfo
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'results.json')
 BASE = 'https://www.lottery.net/'
-SOURCES = [('FL', 'p3', BASE + 'florida/pick-3/numbers'), ('FL', 'p4', BASE + 'florida/pick-4/numbers'),
-           ('GA', 'p3', BASE + 'georgia/cash-3/numbers'), ('GA', 'p4', BASE + 'georgia/cash-4/numbers')]
+PATHS = [('FL', 'p3', 'florida/pick-3/numbers'), ('FL', 'p4', 'florida/pick-4/numbers'),
+         ('GA', 'p3', 'georgia/cash-3/numbers'), ('GA', 'p4', 'georgia/cash-4/numbers')]
+HOSTS = ['https://www.lottery.net/', 'https://www.lottery.net/amp/', 'https://lottery.net/', 'https://lottery.net/amp/']
+SOURCES = [(st, g, [h + path for h in HOSTS]) for st, g, path in PATHS]   # varias direcciones por juego
 SESS = {'FL': {'midday': 'M', 'evening': 'E'}, 'GA': {'midday': 'M', 'evening': 'E', 'night': 'N'}}
 MONTHS = {m: i + 1 for i, m in enumerate('January February March April May June July August September October November December'.split())}
 DATE_RE = re.compile(r'(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),?\s+(' + '|'.join(MONTHS) + r')\s+(\d{1,2}),?\s+(\d{4})')
@@ -55,12 +57,23 @@ def valid_date(s):
     try: datetime.date.fromisoformat(s); return True
     except ValueError: return False
 
-def fetch(url):
+def fetch(urls):
+    last = None
+    for u in (urls if isinstance(urls, list) else [urls]):
+        try:
+            h = fetch1(u)
+            if 'Midday' in h or 'Evening' in h: return h
+            last = ValueError('respuesta sin resultados: ' + u)
+        except Exception as e:
+            last = e; print('   no respondió', u, '-', e)
+    raise last
+
+def fetch1(url):
     req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36', 'Accept': 'text/html,*/*'})
     err = None
-    for i in range(3):   # la página a veces no contesta: se reintenta
+    for i in range(2):   # la página a veces no contesta: se reintenta
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            with urllib.request.urlopen(req, timeout=12) as r:
                 return r.read().decode('utf-8', 'replace')
         except Exception as e:
             err = e; time.sleep(3 * (i + 1))
