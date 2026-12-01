@@ -1,0 +1,22 @@
+name: Probar fuentes
+on:
+  workflow_dispatch:
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probar direcciones
+        run: |
+          python3 - <<'PY'
+          import urllib.request, re, time
+          U = ['https://www.lotteryusa.com/florida/midday-pick-3/','https://www.lotteryusa.com/florida/pick-3/','https://www.lotteryusa.com/georgia/cash-3-midday/','https://lotteryguru.com/united-states-lottery-results/us-pick-3-fl','https://www.floridalottery.com/games/draw-games/pick-3','https://www.galottery.com/en-us/games/draw-games/cash-3.html','https://www.lotterypost.com/results/fl','https://www.lotterypost.com/results/ga','https://www.lottery.com/results/florida/pick-3','https://www.lotteryvalley.com/florida/pick-3','https://www.lotteryvalley.com/georgia/cash-4','https://www.ajc.com/news/2026/11/winning-numbers-drawn-in-mondays-georgia-cash-4-evening']
+          for u in U:
+              t=time.time()
+              try:
+                  r=urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0','Accept':'text/html'}),timeout=8)
+                  h=r.read().decode('utf-8','replace')
+                  print('OK ',r.status,len(h),'Nov 30' in h or 'November 30' in h,u)
+              except Exception as e:
+                  print('NO ',str(e)[:40],'%.0fs'%(time.time()-t),u)
+          PY
