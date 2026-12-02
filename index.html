@@ -1476,81 +1476,135 @@ function tabMan(){
 }
 
 /* ---------- render y eventos ---------- */
-/* ---------- Jugada: suma de montos y análisis ---------- */
-let jug={nums:'',f:5,c:5,p:5,go:false};
-const money=v=>{v=+v;return isFinite(v)&&v>0?Math.min(v,1e6):0};
+/* ---------- Jugada: bloques (candado, parlé, fijo/corrido), total, premios y análisis ---------- */
+let jug={bets:[],pay:{p:1000,f:75,c:25,cf:false},res:{f:'',c1:'',c2:''},go:false};
+const money=v=>{v=+String(v).replace(',','.');return isFinite(v)&&v>0?Math.min(v,1e7):0};
 const peso=v=>(Math.round(v*100)/100).toLocaleString('es')+' pesos';
-function jugRead(){
-  const g=id=>{const e=$(id);return e?e.value:null};
-  const a=g('#j-nums'),f=g('#j-f'),c=g('#j-c'),p=g('#j-p');
-  if(a!==null)jug.nums=a;if(f!==null)jug.f=money(f.replace(',','.'));if(c!==null)jug.c=money(c.replace(',','.'));if(p!==null)jug.p=money(p.replace(',','.'));
-}
+const JT={c:'Candado',p:'Parlé',f:'Fijo / Corrido'};
+const cleanNums=s=>String(s).replace(/[^0-9 ,]/g,'');
 function jugParse(t){
   const raw=String(t).split(/[^0-9]+/).filter(Boolean),ok=[],bad=[];let dup=0;
   for(const x of raw){if(x.length>2){bad.push(x);continue}const n=+x;if(ok.includes(n)){dup++;continue}ok.push(n)}
   return{ok:ok.slice(0,40),bad,dup,cut:ok.length>40}
 }
-function jugCost(P){
-  const n=P.ok.length,par=n*(n-1)/2;
-  return{n,par,fi:n*jug.f,co:n*jug.c,pa:par*jug.p,tot:n*jug.f+n*jug.c+par*jug.p};
+function jugCalc(){
+  const R={singles:[],parles:[],cost:0,blocks:[]};
+  jug.bets.forEach((b,i)=>{
+    const P=jugParse(b.nums),n=P.ok.length,B={i,t:b.t,P,cost:0,note:'',n,par:0};
+    if(b.t==='c'){
+      B.par=n*(n-1)/2;B.cost=n*b.f+n*b.c+B.par*b.p;
+      P.ok.forEach(x=>R.singles.push({n:x,f:b.f,c:b.c}));
+      for(let u=0;u<n;u++)for(let v=u+1;v<n;v++)R.parles.push({a:P.ok[u],b:P.ok[v],amt:b.p});
+    }else if(b.t==='p'){
+      if(n>=2){B.par=1;B.cost=b.p;R.parles.push({a:P.ok[0],b:P.ok[1],amt:b.p});if(n>2)B.note='Un parlé usa solo 2 números: se tomaron '+pad2(P.ok[0])+' y '+pad2(P.ok[1])+'.'}
+      else B.note='Un parlé necesita 2 números.';
+    }else{
+      B.cost=n*b.f+n*b.c;P.ok.forEach(x=>R.singles.push({n:x,f:b.f,c:b.c}));
+    }
+    R.cost+=B.cost;R.blocks.push(B);
+  });
+  return R;
+}
+function jugWinTxt(b){
+  const y=jug.pay,a=[];
+  if(b.t!=='p'){if(b.f>0)a.push('Fijo: '+peso(b.f*y.f)+(b.t==='c'?' por número':''));if(b.c>0)a.push('Corrido: '+peso(b.c*y.c)+(b.t==='c'?' por número':''))}
+  if(b.t!=='f'&&b.p>0)a.push('Parlé: '+peso(b.p*y.p)+(b.t==='c'?' por cada parlé que salga':''));
+  return a.length?'Si acierta: '+a.join(' · '):'';
 }
 function jugSumHTML(){
-  const P=jugParse(jug.nums),C=jugCost(P);
-  if(!P.ok.length)return'<p class="hint">Escribe tus números separados por espacios o comas (ej.: 34 32 28 14) y aquí verás la suma.</p>';
-  let h='<div class="chips">'+P.ok.map(n=>'<div class="pk">'+ball(n,'sm')+'</div>').join('')+'</div>'
-   +'<p class="hint"><b>'+C.n+' números</b> → '+C.n+'×('+C.n+'−1)÷2 = <b>'+C.par+' parlés</b> (candado)</p>'
-   +'<p class="hint">Fijos: '+C.n+' × '+jug.f+' = '+peso(C.fi)+'<br>Corridos: '+C.n+' × '+jug.c+' = '+peso(C.co)+'<br>Parlés: '+C.par+' × '+jug.p+' = '+peso(C.pa)+'</p>'
-   +'<p><b>Total que juegas: '+peso(C.tot)+'</b></p>';
-  if(P.bad.length)h+='<p class="small err">No se entendió: '+P.bad.map(x=>x.replace(/[<>&]/g,'')).join(', ')+' (los números son de 1 o 2 cifras).</p>';
-  if(P.dup)h+='<p class="hint">Se quitaron '+P.dup+' número(s) repetido(s).</p>';
-  if(P.cut)h+='<p class="hint">Se usan solo los primeros 40 números.</p>';
-  return h;
+  const C=jugCalc();let h='';
+  C.blocks.forEach(B=>{
+    const b=jug.bets[B.i];
+    h+='<p class="hint"><b>'+JT[b.t]+' '+(B.i+1)+'</b>'+(B.n?' · '+B.P.ok.map(pad2).join(' '):'')+(b.t==='c'&&B.n?' → '+B.n+'×('+B.n+'−1)÷2 = <b>'+B.par+' parlés</b>':'')+' → <b>'+peso(B.cost)+'</b>'+(B.n?'<br>'+jugWinTxt(b):'')+'</p>';
+    if(B.note)h+='<p class="small err">'+B.note+'</p>';
+    if(B.P.bad.length)h+='<p class="small err">No se entendió: '+B.P.bad.map(x=>x.replace(/[<>&]/g,'')).join(', ')+' (los números son de 1 o 2 cifras).</p>';
+    if(B.P.dup)h+='<p class="hint">Se quitaron '+B.P.dup+' número(s) repetido(s).</p>';
+  });
+  if(!jug.bets.length)h='<p class="hint">Agrega un candado, un parlé o un fijo/corrido con los botones de arriba.</p>';
+  return h+'<p><b>Total que juegas: '+peso(C.cost)+'</b></p>';
+}
+function jugSet(s){const R=jug.res,v=[R.f,R.c1,R.c2];return v.every(x=>x!==''&&+x>=0&&+x<=99)?{f:+R.f,c1:+R.c1,c2:+R.c2}:null}
+function jugResHTML(){
+  const R=jugSet();if(!R)return'<p class="hint">Escribe los tres pares que salieron y verás cuánto habrías ganado.</p>';
+  const C=jugCalc(),y=jug.pay,set=[R.f,R.c1,R.c2];let tot=0,L=[];
+  C.singles.forEach(s=>{
+    if(s.f>0&&s.n===R.f){const w=s.f*y.f;tot+=w;L.push('Fijo '+pad2(s.n)+': '+s.f+' × '+y.f+' = '+peso(w))}
+    if(s.c>0&&(s.n===R.c1||s.n===R.c2||(y.cf&&s.n===R.f))){const w=s.c*y.c;tot+=w;L.push('Corrido '+pad2(s.n)+': '+s.c+' × '+y.c+' = '+peso(w))}
+  });
+  C.parles.forEach(p=>{if(p.amt>0&&set.includes(p.a)&&set.includes(p.b)){const w=p.amt*y.p;tot+=w;L.push('Parlé '+pad2(p.a)+'-'+pad2(p.b)+': '+p.amt+' × '+y.p+' = '+peso(w))}});
+  const net=tot-C.cost;
+  return(L.length?'<p class="hint">'+L.join('<br>')+'</p>':'<p class="hint">Con ese resultado no acierta nada.</p>')
+   +'<p><b>Cobras: '+peso(tot)+'</b> · Juegas: '+peso(C.cost)+' · <b>'+(net>=0?'Ganas ':'Pierdes ')+peso(Math.abs(net))+'</b></p>';
+}
+function jugExpected(mix,C){
+  const y=jug.pay,m=(k,n)=>mix?mix[k][n]:0.01;let e=0;
+  C.singles.forEach(s=>{e+=s.f*y.f*m(0,s.n)+s.c*y.c*(m(1,s.n)+m(2,s.n)+(y.cf?m(0,s.n):0))});
+  C.parles.forEach(p=>{let pp=0;for(let u=0;u<3;u++)for(let w=0;w<3;w++)if(u!==w)pp+=m(u,p.a)*m(w,p.b);e+=p.amt*y.p*pp});
+  return e;
 }
 function jugAnalysis(s,tg){
-  const P=jugParse(jug.nums);if(P.ok.length<1)return'<div class="banner">Escribe al menos un número para analizar.</div>';
+  const C=jugCalc();if(!C.cost)return'<div class="banner">Escribe algún número con dinero para analizar.</div>';
   const xk=xcheckSafe(s,tg.se);
   if(xk.pending)return'<div class="flash">Cruzando con los motores… un momento.</div>';
   if(!xk.ok)return'<div class="banner">Análisis retenido: '+xk.why+'</div>';
-  const r=run(s);forecast(r.M);const mix=r.M.mix,N=P.ok,n=N.length;
+  const r=run(s);forecast(r.M);const mix=r.M.mix;
+  const N=[...new Set([...C.singles.map(x=>x.n),...C.parles.flatMap(p=>[p.a,p.b])])],n=N.length;
   const S=[0,1,2].map(k=>N.reduce((a,x)=>a+mix[k][x],0));
   const anyP=1-(1-S[0])*(1-S[1])*(1-S[2]),anyR=1-Math.pow(1-n/100,3);
   const lift=(S[0]+S[1]+S[2])/(3*n/100);
-  const rows=N.map(x=>({x,f:mix[0][x],c1:mix[1][x],c2:mix[2][x],q:1-(1-mix[0][x])*(1-mix[1][x])*(1-mix[2][x])})).sort((a,b)=>b.q-a.q);
   const pc=v=>num(v*100,2)+'%';
-  const pars=[];let E=0;
-  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
-    const a=N[i],b=N[j];let pp=0;
-    for(let u=0;u<3;u++)for(let w=0;w<3;w++)if(u!==w)pp+=mix[u][a]*mix[w][b];
-    pars.push({a,b,pp});E+=pp;
-  }
+  const rows=N.map(x=>({x,f:mix[0][x],c1:mix[1][x],c2:mix[2][x],q:1-(1-mix[0][x])*(1-mix[1][x])*(1-mix[2][x])})).sort((a,b)=>b.q-a.q);
+  const seen=new Set(),pars=[];let E=0;
+  C.parles.forEach(p=>{const k=Math.min(p.a,p.b)+'-'+Math.max(p.a,p.b);if(seen.has(k))return;seen.add(k);let pp=0;for(let u=0;u<3;u++)for(let w=0;w<3;w++)if(u!==w)pp+=mix[u][p.a]*mix[w][p.b];pars.push({a:p.a,b:p.b,pp});E+=pp});
   pars.sort((a,b)=>b.pp-a.pp);
-  const Er=pars.length*0.0006;
-  const lvl=lift>=1.15?'Caliente':lift>=1.03?'Tibia':'Normal';
-  const C=jugCost(P);
-  let h='<section class="card hero"><div><h2>Lo que dice CIRCE de tu jugada</h2><p class="hint">'+STN[s]+' · '+sessName(s,tg.se)+' · '+fS(tg.date)+'. Mismo método de los pronósticos, aplicado a tus '+n+' números.</p></div>'
+  const Er=pars.length*0.0006,lvl=lift>=1.15?'Caliente':lift>=1.03?'Tibia':'Normal';
+  const em=jugExpected(mix,C),er=jugExpected(null,C);
+  let h='<section class="card hero"><div><h2>Lo que dice CIRCE de tu jugada</h2><p class="hint">'+STN[s]+' · '+sessName(s,tg.se)+' · '+fS(tg.date)+'. Mismo método de los pronósticos, aplicado a '+(n===1?'tu número':'tus '+n+' números')+'.</p></div>'
    +'<div class="six"><div class="pk"><b>'+lvl+'</b><small>entusiasmo</small></div><div class="pk"><b>×'+num(lift,2)+'</b><small>frente al azar</small></div><div class="pk"><b>'+pc(anyP)+'</b><small>algún número sale (azar '+pc(anyR)+')</small></div></div>'
-   +'<p class="hint">Juegas '+peso(C.tot)+'. '+(pars.length?'Algún parlé: '+(E>0?'1 de cada '+Math.round(1/E).toLocaleString('es'):'—')+' (azar: 1 de cada '+Math.round(1/Er).toLocaleString('es')+').':'')+'</p></section>';
+   +'<p class="hint">Juegas '+peso(C.cost)+'.'+(pars.length&&E>0?' Algún parlé: 1 de cada '+Math.round(1/E).toLocaleString('es')+' (azar: 1 de cada '+Math.round(1/Er).toLocaleString('es')+').':'')+'</p>'
+   +'<p class="hint">Cobro promedio esperado: '+peso(em)+' según CIRCE ('+num(em/C.cost*100,0)+'% de lo jugado) y '+peso(er)+' al azar ('+num(er/C.cost*100,0)+'%). Es lo que se recupera en promedio si repites la misma jugada muchas veces; la casa se queda con la diferencia.</p></section>';
   h+='<section class="card"><h2>Número por número</h2><p class="hint">Probabilidad de cada uno en el Fijo, el Corrido 1 y el Corrido 2. Al azar cada lugar es 1,00%.</p><div class="list">'
    +rows.map(o=>'<div class="item"><div class="top"><span>'+ball(o.x,'sm')+' &nbsp;Fijo '+pc(o.f)+' · C1 '+pc(o.c1)+' · C2 '+pc(o.c2)+'</span><span class="tag">'+pc(o.q)+'</span></div></div>').join('')+'</div></section>';
-  if(pars.length){
-    h+='<section class="card"><h2>Parlés más favorecidos</h2><p class="hint">Probabilidad de que los dos números salgan en el mismo sorteo. Al azar es 0,06%. Son '+pars.length+' en total; aquí '+(pars.length>8?'los 8 mejores':'se ven todos')+'.</p><div class="list">'
-     +pars.slice(0,8).map(o=>'<div class="item"><div class="top"><span>'+ball(o.a,'sm')+' '+ball(o.b,'sm')+'</span><span class="tag">'+num(o.pp*100,3)+'%</span></div></div>').join('')+'</div></section>';
-  }
-  h+='<p class="hint">Esto es un análisis para darle entusiasmo al juego: no cambia lo que realmente sale. El sorteo es aleatorio y CIRCE mide que no acierta más que el azar.</p>';
-  return h;
+  if(pars.length)h+='<section class="card"><h2>Parlés más favorecidos</h2><p class="hint">Probabilidad de que los dos números salgan en el mismo sorteo. Al azar es 0,06%. Son '+pars.length+' en total; aquí '+(pars.length>8?'los 8 mejores':'se ven todos')+'.</p><div class="list">'
+   +pars.slice(0,8).map(o=>'<div class="item"><div class="top"><span>'+ball(o.a,'sm')+' '+ball(o.b,'sm')+'</span><span class="tag">'+num(o.pp*100,3)+'%</span></div></div>').join('')+'</div></section>';
+  return h+'<p class="hint">Esto es un análisis para darle entusiasmo al juego: no cambia lo que realmente sale. El sorteo es aleatorio y CIRCE mide que no acierta más que el azar.</p>';
+}
+function jugBlockHTML(b,i){
+  const f=(k,l)=>'<label class="field">'+l+'<input data-jb="'+i+':'+k+'" inputmode="decimal" value="'+String(b[k]).replace('.',',')+'" autocomplete="off"></label>';
+  const nums=l=>'<label class="field">'+l+'<input data-jb="'+i+':nums" value="'+cleanNums(b.nums)+'" placeholder="Ej.: 34 32 28 14" autocomplete="off"></label>';
+  return'<div class="item"><div class="top"><span><b>'+JT[b.t]+' '+(i+1)+'</b></span><button class="btn ghost sm" data-act="jugDel" data-v="'+i+'">Quitar</button></div>'
+   +(b.t==='c'?nums('Números del candado')+'<div class="two">'+f('f','Fijo, por número')+f('c','Corrido, por número')+'</div>'+f('p','Afuera (por cada parlé)')
+    :b.t==='p'?nums('Los 2 números del parlé')+f('p','Apuesta al parlé')
+    :nums('Número(s)')+'<div class="two">'+f('f','Fijo')+f('c','Corrido')+'</div>')+'</div>';
 }
 function tabJug(){
-  const s=st(),tg=target();
+  const s=st(),tg=target(),y=jug.pay;
   const chips=Object.keys(SESS[s]).map(k=>'<button class="chip" data-act="pse" data-v="'+k+'" aria-pressed="'+(tg.se===k)+'">'+sessName(s,k)+'</button>').join('');
-  const val=v=>String(v).replace('.',',');
-  return'<section class="card"><div><h2>Tu jugada</h2><p class="hint">Escribe tus números y cuánto pones. CIRCE suma el total y analiza la jugada completa para '+STN[s]+'. Cambia de lotería arriba.</p></div>'
+  const pf=(k,l)=>'<label class="field">'+l+'<input data-jp="'+k+'" inputmode="decimal" value="'+y[k]+'" autocomplete="off"></label>';
+  const rf=(k,l)=>'<label class="field">'+l+'<input data-jr="'+k+'" inputmode="numeric" maxlength="2" value="'+jug.res[k]+'" placeholder="00" autocomplete="off"></label>';
+  return'<section class="card"><div><h2>Tu jugada</h2><p class="hint">Arma tu jugada con bloques: un <b>candado</b> (varios números juntos), un <b>parlé</b> (una pareja) o un <b>fijo / corrido</b> (un número). Cada bloque lleva su propio dinero, desde 1 peso. Agrega los que quieras y todo se suma.</p></div>'
    +'<div class="row" style="gap:6px">'+chips+'</div>'
-   +'<label class="field">Números (separados por espacio o coma)<input id="j-nums" value="'+jug.nums.replace(/[^0-9 ,]/g,'')+'" inputmode="text" placeholder="Ej.: 34 32 28 14" autocomplete="off"></label>'
-   +'<div class="two"><label class="field">Fijo, por número<input id="j-f" inputmode="decimal" value="'+val(jug.f)+'" autocomplete="off"></label><label class="field">Corrido, por número<input id="j-c" inputmode="decimal" value="'+val(jug.c)+'" autocomplete="off"></label></div>'
-   +'<label class="field">Afuera (por cada parlé)<input id="j-p" inputmode="decimal" value="'+val(jug.p)+'" autocomplete="off"></label>'
-   +'<div id="j-sum">'+jugSumHTML()+'</div>'
-   +'<div class="row"><button class="btn" data-act="jugGo">Analizar mi jugada</button><button class="btn ghost sm" data-act="jugClear">Borrar</button></div></section>'
+   +jug.bets.map(jugBlockHTML).join('')
+   +'<div class="row" style="gap:6px"><button class="btn ghost sm" data-act="jugAdd" data-v="c">+ Candado</button><button class="btn ghost sm" data-act="jugAdd" data-v="p">+ Parlé</button><button class="btn ghost sm" data-act="jugAdd" data-v="f">+ Fijo / Corrido</button></div></section>'
+   +'<section class="card"><div><h2>Lo que paga la casa</h2><p class="hint">Por cada peso que juegas. Escribe lo que paga la casa donde juegas: el parlé va de 1000 a 1300 y el fijo de 75 a 85. El corrido paga 25 en todas.</p></div>'
+   +'<div class="two">'+pf('p','Parlé × (de 1000 a 1300)')+pf('f','Fijo × (de 75 a 85)')+'</div><div class="two"><label class="field">Corrido × (fijo)<input value="25" readonly aria-readonly="true"></label><label class="field">&nbsp;<span class="row" style="gap:6px;align-items:center"><input type="checkbox" data-jp="cf"'+(y.cf?' checked':'')+'> el corrido también gana si sale de Fijo</span></label></div><div id="j-warn">'+jugWarn()+'</div></section>'
+   +'<section class="card"><h2>Total y premios</h2><div id="j-sum">'+jugSumHTML()+'</div></section>'
+   +'<section class="card"><div><h2>Probar con un resultado</h2><p class="hint">Escribe los tres pares de un sorteo (por ejemplo uno que ya salió) y mira cuánto habrías cobrado con esta jugada.</p></div><div class="two">'+rf('f','Fijo')+rf('c1','Corrido 1')+'</div>'+rf('c2','Corrido 2')+'<div id="j-res">'+jugResHTML()+'</div></section>'
+   +'<div class="row"><button class="btn" data-act="jugGo">Analizar mi jugada</button><button class="btn ghost sm" data-act="jugClear">Borrar todo</button></div>'
    +(jug.go?jugAnalysis(s,tg):'');
+}
+function jugWarn(){
+  const y=jug.pay,w=[];
+  if(y.p<1000||y.p>1300)w.push('el parlé suele pagarse entre 1000 y 1300');
+  if(y.f<75||y.f>85)w.push('el fijo suele pagarse entre 75 y 85');
+  return w.length?'<p class="small err">Ojo: '+w.join(' y ')+'. Revisa lo que paga tu casa.</p>':'';
+}
+function jugInput(t){
+  let ch=false;
+  if(t.dataset.jb){const p=t.dataset.jb.split(':'),b=jug.bets[+p[0]];if(b){b[p[1]]=p[1]==='nums'?t.value:money(t.value);ch=true}}
+  else if(t.dataset.jp){const k=t.dataset.jp;if(k!=='c'){jug.pay[k]=k==='cf'?t.checked:money(t.value);ch=true;const wz=$('#j-warn');if(wz)wz.innerHTML=jugWarn()}}
+  else if(t.dataset.jr){jug.res[t.dataset.jr]=t.value.replace(/\D/g,'').slice(0,2);ch=true}
+  if(ch){const a=$('#j-sum');if(a)a.innerHTML=jugSumHTML();const b=$('#j-res');if(b)b.innerHTML=jugResHTML()}
 }
 function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.t===tab)));
@@ -1569,8 +1623,10 @@ document.addEventListener('click',e=>{
   if(opLock&&MUT.has(a)){toast('Espera un momento: se está guardando un respaldo.');return}
   if(a==='tab'){tab=b.dataset.t;render();window.scrollTo(0,0)}
   else if(a==='st'){if(viewSt===v)viewSt=null;else viewSt=v;U.sel=v;playSe=null;playDate=null;regSe=null;persist();render()}
-  else if(a==='jugGo'){jugRead();jug.go=true;render()}
-  else if(a==='jugClear'){jug={nums:'',f:5,c:5,p:5,go:false};render()}
+  else if(a==='jugGo'){jug.go=true;render()}
+  else if(a==='jugClear'){jug.bets=[];jug.res={f:'',c1:'',c2:''};jug.go=false;render()}
+  else if(a==='jugAdd'){jug.bets.push(v==='p'?{t:'p',nums:'',f:0,c:0,p:0}:v==='f'?{t:'f',nums:'',f:0,c:0,p:0}:{t:'c',nums:'',f:0,c:0,p:0});jug.go=false;render()}
+  else if(a==='jugDel'){jug.bets.splice(+v,1);jug.go=false;render()}
   else if(a==='pse'){playSe=v;render()}
   else if(a==='rse'){regSe=v;regPrev={date:$('#r-date').value};render()}
   else if(a==='fst'){findSt=v;render()}
@@ -1612,7 +1668,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='r-p3'||t.id==='r-p4'){t.value=t.value.replace(/\D/g,'');previewReg()}
-  if(t.id&&t.id.indexOf('j-')===0&&t.id!=='j-sum'){jugRead();const el=$('#j-sum');if(el)el.innerHTML=jugSumHTML()}
+  if(t.dataset&&(t.dataset.jb||t.dataset.jp||t.dataset.jr))jugInput(t);
   if(t.type==='range'&&t.nextElementSibling)t.nextElementSibling.textContent=t.value;
 });
 document.addEventListener('change',e=>{
