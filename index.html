@@ -121,6 +121,7 @@ nav button[aria-selected="true"]{color:var(--accent);border-top-color:var(--acce
 <nav id="tabs" role="tablist" aria-label="Secciones">
   <button role="tab" data-act="tab" data-t="fc">Pronóstico</button>
   <button role="tab" data-act="tab" data-t="reg">Registrar</button>
+  <button role="tab" data-act="tab" data-t="jug">Jugada</button>
   <button role="tab" data-act="tab" data-t="find">Buscar</button>
   <button role="tab" data-act="tab" data-t="ana">Análisis</button>
   <button role="tab" data-act="tab" data-t="man">Manual</button>
@@ -941,9 +942,11 @@ function feedMsg(){
   if(feedInfo.rej)t+=' '+feedInfo.rej+' fila(s) inválidas o repetidas se descartaron.';
   return t;
 }
+let viewSt=null;   // null = vista general (Florida y Georgia); 'FL'/'GA' = solo esa lotería
+const viewList=()=>viewSt?[viewSt]:['FL','GA'];
 function lastCard(){
-  let h='<section class="card"><div><h2>Últimos números salidos</h2><p class="hint">Los resultados más recientes de cada lotería: el número completo y sus tres pares (Fijo, Corrido 1 y Corrido 2).</p></div>';
-  for(const s of ['FL','GA']){
+  let h='<section class="card"><div><h2>Últimos números salidos'+(viewSt?' · '+STN[viewSt]:'')+'</h2><p class="hint">'+(viewSt?'Solo '+STN[viewSt]+'. Toca el botón '+STN[viewSt]+' otra vez para ver las dos loterías.':'Los resultados más recientes de cada lotería: el número completo y sus tres pares (Fijo, Corrido 1 y Corrido 2). Toca Florida o Georgia arriba para ver solo una.')+'</p></div>';
+  for(const s of viewList()){
     const L=draws(s).filter(d=>d.p3||d.p4).slice(-5).reverse();
     h+='<h3>'+STN[s]+'</h3><div class="list">'+(L.length?'':'<p class="hint">Todavía no hay resultados.</p>');
     for(const d of L){
@@ -957,12 +960,12 @@ function lastCard(){
   return h+'</section>';
 }
 function schedCard(withStudy){
-  let h='<section class="card"><div><h2>Próximas salidas</h2><p class="hint">Sorteos programados de Florida y Georgia, en hora del Este y en tu hora. Cada resultado que registres o que llegue en la actualización entra en las estadísticas y en el estudio de los siguientes.</p></div>';
-  for(const s of ['FL','GA']){
+  let h='<section class="card"><div><h2>Próximas salidas'+(viewSt?' · '+STN[viewSt]:'')+'</h2><p class="hint">Sorteos programados de Florida y Georgia, en hora del Este y en hora de Cuba. Cada resultado que registres o que llegue en la actualización entra en las estadísticas y en el estudio de los siguientes.</p></div>';
+  for(const s of viewList()){
     h+='<h3>'+STN[s]+'</h3><div class="list">';
     let first=true;
     for(const r of schedRows(s)){
-      const loc=etToDate(r.date,r.hhmm).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit'});
+      const loc=etToDate(r.date,r.hhmm).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit',timeZone:'America/Havana'});
       let tag,body='';
       if(r.status==='done'){tag='<span class="tag ok">Ya salió</span>';body='<div class="chips">'+pairsOf(r.d).map((x,k)=>x==null?'':'<div class="pk">'+ball(x,'sm')+'<small>'+SLOTN[k]+'</small></div>').join('')+'</div>'}
       else{
@@ -970,10 +973,10 @@ function schedCard(withStudy){
         if(r.status==='late')body='<p class="hint">Ya pasó la hora. Cuando lo tengas, regístralo en Registrar o pulsa Actualizar.</p>';
         if(withStudy&&first){
           first=false;const x=xcheckSafe(s,r.se);
-          body+=x.ok?'<p class="hint">Estudio cruzado con '+x.eng.length+' motores:</p><div class="chips">'+x.f.six.map((p,i)=>'<div class="pk">'+ball(p.n,'sm')+'<small>'+x.votes[i]+'/'+x.eng.length+'</small></div>').join('')+'</div>':'<p class="hint">Pronóstico retenido: '+x.why+'</p>';
+          body+=x.pending?'<p class="hint">Cruzando con los motores…</p>':x.ok?'<p class="hint">Estudio cruzado con '+x.eng.length+' motores:</p><div class="chips">'+x.f.six.map((p,i)=>'<div class="pk">'+ball(p.n,'sm')+'<small>'+x.votes[i]+'/'+x.eng.length+'</small></div>').join('')+'</div>':'<p class="hint">Pronóstico retenido: '+x.why+'</p>';
         }
       }
-      h+='<div class="item"><div class="top"><span>'+sessName(s,r.se)+' · '+(r.off===0?'hoy':'mañana')+' · '+fT(r.hhmm)+' ET · tu hora '+loc+'</span>'+tag+'</div>'+body+'</div>';
+      h+='<div class="item"><div class="top"><span>'+sessName(s,r.se)+' · '+(r.off===0?'hoy':'mañana')+' · '+fT(r.hhmm)+' ET · Cuba '+loc+'</span>'+tag+'</div>'+body+'</div>';
     }
     h+='</div>';
   }
@@ -1003,24 +1006,114 @@ function feedApply(c,at){
   Object.assign(feedInfo,{n:c.draws.FL.length+c.draws.GA.length,conf:c.conf,rej:c.rej,upd:c.upd,at:at||feedInfo.at});
 }
 async function feedFetch(manual){
-  if(feedInfo.busy)return;feedInfo.busy=true;feedInfo.msg='';
+  if(feedInfo.busy)return;feedInfo.busy=true;feedInfo.msg='';let changed=false;
   if(manual&&(tab==='fc'||tab==='ana'))render();
   try{
-    const ctl=typeof AbortController!=='undefined'?new AbortController():null,tm=setTimeout(()=>{if(ctl)ctl.abort()},8000);
-    let r;try{r=await fetch('results.json',{cache:'no-store',signal:ctl?ctl.signal:undefined})}finally{clearTimeout(tm)}
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    const text=await r.text();if(text.length>3e6)throw new Error('archivo demasiado grande');
-    const c=feedClean(JSON.parse(text));if(!c)throw new Error('formato no válido');
-    feedApply(c,Date.now());
-    try{localStorage.setItem(FEEDK,JSON.stringify({at:feedInfo.at,upd:c.upd,draws:[...c.draws.FL,...c.draws.GA]}))}catch(e){}
+    const mn=Math.floor(Date.now()/60000),urls=[];
+    // en GitHub Pages el archivo "crudo" del repositorio se actualiza al instante; el de la página tarda unos minutos más
+    if(/\.github\.io$/.test(location.hostname)){const rp=location.pathname.split('/').filter(Boolean)[0];if(rp)urls.push('https://raw.githubusercontent.com/'+location.hostname.split('.')[0]+'/'+rp+'/main/results.json?t='+mn)}
+    urls.push('results.json?t='+mn,'results.json');
+    let c=null,lastErr=null;
+    for(const u of urls){
+      const ctl=typeof AbortController!=='undefined'?new AbortController():null,tm=setTimeout(()=>{if(ctl)ctl.abort()},8000);
+      try{
+        const r=await fetch(u,{cache:'no-store',signal:ctl?ctl.signal:undefined});
+        if(!r.ok)throw new Error('HTTP '+r.status);
+        const text=await r.text();if(text.length>3e6)throw new Error('archivo demasiado grande');
+        c=feedClean(JSON.parse(text));if(!c)throw new Error('formato no válido');break;
+      }catch(e){lastErr=e;c=null}finally{clearTimeout(tm)}
+    }
+    if(!c)throw lastErr||new Error('sin respuesta');
+    const sig=JSON.stringify(c.draws)+c.upd+c.conf+c.rej;
+    if(sig!==feedInfo.sig){
+      feedApply(c,Date.now());feedInfo.sig=sig;changed=true;
+      try{localStorage.setItem(FEEDK,JSON.stringify({at:feedInfo.at,upd:c.upd,draws:[...c.draws.FL,...c.draws.GA]}))}catch(e){}
+    }else feedInfo.at=Date.now();
   }catch(e){feedInfo.msg='No se pudo leer el archivo de resultados ('+((e&&e.message)||'error')+'); se usa lo último guardado.'}
   feedInfo.busy=false;feedInfo.tried=Date.now();
-  if(tab==='fc'||tab==='ana')render();else setStatus();
+  if(changed){try{magaFeed()}catch(e){}}
+  const msgChanged=feedInfo.msg!==feedInfo.shown;feedInfo.shown=feedInfo.msg;
+  if((changed||manual||msgChanged)&&(tab==='fc'||tab==='ana'))render();else setStatus();
 }
 function feedBoot(){
   try{const raw=localStorage.getItem(FEEDK);if(raw){const o=JSON.parse(raw),c=feedClean({draws:o.draws,updated:o.upd});if(c)feedApply(c,o.at)}}catch(e){}
   feedFetch(false);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-(feedInfo.tried||0)>6*3600e3)feedFetch(false)});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-(feedInfo.tried||0)>90e3)feedFetch(false)});
+  setInterval(()=>{if(document.visibilityState==='visible'&&Date.now()-(feedInfo.tried||0)>150e3)feedFetch(false)},60e3);
+}
+
+/* ---------- la maga: avisa de resultados nuevos y celebra los aciertos ---------- */
+const SEENK='circe-v2-seen';
+const magaQ=[];let magaOn=false,magaTm=null;
+function magaCss(){
+  if(document.getElementById('maga-css'))return;
+  const st=document.createElement('style');st.id='maga-css';
+  st.textContent='.maga{position:fixed;left:12px;right:12px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:40;display:flex;gap:10px;align-items:flex-end;max-width:440px;margin:0 auto;animation:magaIn .35s ease-out;cursor:pointer}'
+  +'.maga img{width:64px;height:64px;border-radius:16px;flex:none;background:var(--surface2);box-shadow:0 6px 18px rgba(0,0,0,.35)}'
+  +'.maga .bub{position:relative;background:var(--ink);color:var(--bg);border-radius:16px 16px 16px 4px;padding:10px 14px;box-shadow:0 6px 18px rgba(0,0,0,.35);min-width:0}'
+  +'.maga .bub b{display:block;font-size:1.05rem;letter-spacing:.04em}.maga .bub span{display:block;font-size:.86rem;margin-top:2px;overflow-wrap:anywhere}'
+  +'.maga.win img{animation:magaJump .6s ease-in-out 3}.maga.win .bub{background:var(--accent);color:var(--accent-ink)}'
+  +'.cf{position:fixed;top:-12px;width:9px;height:14px;z-index:39;border-radius:2px;pointer-events:none;animation:cfFall linear forwards}'
+  +'@keyframes magaIn{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}'
+  +'@keyframes magaJump{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px) rotate(-6deg)}}'
+  +'@keyframes cfFall{to{transform:translateY(105vh) rotate(540deg);opacity:.9}}'
+  +'@media (prefers-reduced-motion:reduce){.maga,.maga.win img{animation:none}.cf{display:none}}';
+  document.head.appendChild(st);
+}
+function magaConfetti(){
+  const cols=['#f4c542','#ff6b9d','#4fd1c5','#9f7aea','#68d391','#63b3ed'];
+  for(let i=0;i<34;i++){
+    const e=document.createElement('i');e.className='cf';
+    e.style.left=Math.random()*100+'vw';e.style.background=cols[i%cols.length];
+    e.style.animationDuration=(1.8+Math.random()*1.8)+'s';e.style.animationDelay=(Math.random()*.6)+'s';
+    document.body.appendChild(e);setTimeout(()=>e.remove(),4500);
+  }
+}
+function magaShow(){
+  if(magaOn||!magaQ.length)return;
+  if(document.visibilityState!=='visible')return;   // se muestra cuando vuelvas a la app
+  magaCss();
+  const m=magaQ.shift();magaOn=true;
+  const box=document.createElement('div');box.className='maga'+(m.win?' win':'');box.setAttribute('role','status');
+  const img=document.createElement('img');img.alt='La maga de CIRCE';const lg=document.querySelector('.brand img');if(lg)img.src=lg.src;
+  const bub=document.createElement('div');bub.className='bub';
+  const t=document.createElement('b');t.textContent=m.title;const x=document.createElement('span');x.textContent=m.text;
+  bub.append(t,x);box.append(img,bub);document.body.appendChild(box);
+  if(m.win)magaConfetti();
+  const close=()=>{clearTimeout(magaTm);box.remove();magaOn=false;setTimeout(magaShow,300)};
+  box.addEventListener('click',close);magaTm=setTimeout(close,m.win?12000:8000);
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')magaShow()});
+const pr2=d=>{const p=pairsOf(d);return'Fijo '+(p[0]==null?'—':pad2(p[0]))+' · Corrido 1 '+(p[1]==null?'—':pad2(p[1]))+' · Corrido 2 '+(p[2]==null?'—':pad2(p[2]))};
+// compara las jugadas pendientes con los resultados que llegaron solos
+function settleFeedPlays(){
+  const won=[];let any=false;
+  const pend=U.plays.filter(p=>!p.hit);if(!pend.length)return won;
+  for(const s of['FL','GA'])for(const d of draws(s)){
+    if(!(d.p3&&d.p4))continue;
+    if(!pend.some(p=>p.st===s&&p.se===d.se&&p.date===d.date&&!p.hit))continue;
+    const r=evalPlays(d);if(r.length){any=true;for(const p of r)if(p.hit.length)won.push(p)}
+  }
+  if(any)persist();
+  return won;
+}
+function feedNews(){
+  let seen={};try{seen=JSON.parse(localStorage.getItem(SEENK)||'null')||{}}catch(e){}
+  const first=!seen.init,out=[],key=d=>d.date+'|'+SORD[d.se];seen.init=1;   // la primera vez solo se toma nota de lo que ya había
+  for(const s of['FL','GA']){
+    const L=FEED[s].filter(d=>d.p3&&d.p4).sort((a,b)=>key(a)<key(b)?-1:key(a)>key(b)?1:0);
+    const last=L.length?key(L[L.length-1]):'',old=seen[s]||'';
+    if(!first)out.push(...L.filter(d=>key(d)>old).slice(-2));
+    if(last>old)seen[s]=last;
+  }
+  try{localStorage.setItem(SEENK,JSON.stringify(seen))}catch(e){}
+  return out;
+}
+function magaFeed(){
+  const won=settleFeedPlays(),news=feedNews();
+  for(const p of won)magaQ.push({win:true,title:'¡BINGO! 🎉',text:'Tu jugada de '+STN[p.st]+' ('+sessName(p.st,p.se)+', '+fS(p.date)+') acertó '+p.hit.length+': '+p.hit.map(pad2).join(' · ')});
+  for(const d of news)magaQ.push({win:false,title:'¡Salió! '+STN[d.st]+' · '+sessName(d.st,d.se),text:d.p3+' / '+d.p4+'  →  '+pr2(d)});
+  magaShow();
 }
 
 /* motor bayesiano: mezcla de variantes (ventanas, memoria, sorteo, "detrás del anterior") con pesos que se descuentan */
@@ -1030,24 +1123,30 @@ function bmaNew(){
   const mk=()=>({v:[],c60:new Float64Array(100),c250:new Float64Array(100),call:new Float64Array(100),d1:new Float64Array(100),m1:0,d2:new Float64Array(100),m2:0,cs:{},ms:{},T:new Float64Array(10000),Tn:new Float64Array(100),prev:-1,lw:new Float64Array(8)});
   return[mk(),mk(),mk()];
 }
-function bmaComps(S,se){
-  const n=S.v.length,hw=(c,N,a)=>{const o=new Float64Array(100);for(let i=0;i<100;i++)o[i]=(c[i]+a*0.01)/(N+a);return o};
-  const P=[hw(S.c60,Math.min(n,60),20),hw(S.c250,Math.min(n,250),20),hw(S.call,n,20),hw(S.d1,S.m1,20),hw(S.d2,S.m2,20)];
-  const cs=S.cs[se],ms=S.ms[se]||0,o=new Float64Array(100);
-  for(let i=0;i<100;i++)o[i]=((cs?cs[i]:0)+40*P[1][i])/(ms+40);
-  P.push(o);
-  const t=new Float64Array(100);
-  for(let i=0;i<100;i++)t[i]=S.prev<0?P[2][i]:(S.T[S.prev*100+i]+30*P[2][i])/(S.Tn[S.prev]+30);
-  P.push(t,new Float64Array(100).fill(0.01));
+function bmaBuf(){return{P:Array.from({length:8},()=>new Float64Array(100)),mix:new Float64Array(100),w:new Float64Array(8)}}
+function bmaComps(S,se,P){
+  const n=S.v.length,hw=(o,c,N,a)=>{for(let i=0;i<100;i++)o[i]=(c[i]+a*0.01)/(N+a)};
+  hw(P[0],S.c60,Math.min(n,60),20);hw(P[1],S.c250,Math.min(n,250),20);hw(P[2],S.call,n,20);hw(P[3],S.d1,S.m1,20);hw(P[4],S.d2,S.m2,20);
+  const cs=S.cs[se],ms=S.ms[se]||0;
+  for(let i=0;i<100;i++){P[5][i]=((cs?cs[i]:0)+40*P[1][i])/(ms+40);P[6][i]=S.prev<0?P[2][i]:(S.T[S.prev*100+i]+30*P[2][i])/(S.Tn[S.prev]+30);P[7][i]=0.01}
   return P;
 }
-function bmaMix(S,P){
+function bmaMix(S,B){
   let mx=-Infinity;for(let c=0;c<8;c++)if(S.lw[c]>mx)mx=S.lw[c];
-  const w=new Float64Array(8);let tot=0;for(let c=0;c<8;c++){w[c]=Math.exp(S.lw[c]-mx);tot+=w[c]}
+  const w=B.w,mix=B.mix;let tot=0;for(let c=0;c<8;c++){w[c]=Math.exp(S.lw[c]-mx);tot+=w[c]}
   for(let c=0;c<8;c++)w[c]/=tot;
-  const mix=new Float64Array(100);
-  for(let c=0;c<8;c++)for(let i=0;i<100;i++)mix[i]+=w[c]*P[c][i];
-  return{mix,w};
+  mix.fill(0);
+  for(let c=0;c<8;c++){const wc=w[c],Pc=B.P[c];for(let i=0;i<100;i++)mix[i]+=wc*Pc[i]}
+  return B;
+}
+function top6(q){   // los 6 mayores sin ordenar los 100 (en empate gana el número menor)
+  const ix=[];
+  for(let i=0;i<100;i++){
+    let j=ix.length;
+    while(j>0&&q[i]>q[ix[j-1]])j--;
+    if(j<6){ix.splice(j,0,i);if(ix.length>6)ix.pop()}
+  }
+  return ix;
 }
 function bmaPush(S,v,se){
   S.v.push(v);S.c60[v]++;S.c250[v]++;S.call[v]++;
@@ -1060,20 +1159,20 @@ function bmaPush(S,v,se){
   S.prev=v;
 }
 function bmaRun(D,seT){
-  D=sortDraws(D.slice());const S=bmaNew();
+  D=sortDraws(D.slice());const S=bmaNew(),BF=[bmaBuf(),bmaBuf(),bmaBuf()],q=new Float64Array(100);
   const R={nd:0,n:0,any6:0,any0sum:0,any0var:0,top10:0};
   D.forEach((d,i)=>{
-    const cur=pairsOf(d),P=[0,1,2].map(k=>bmaComps(S[k],d.se)),X=[0,1,2].map(k=>bmaMix(S[k],P[k]));
+    const cur=pairsOf(d),X=[0,1,2].map(k=>{bmaComps(S[k],d.se,BF[k].P);return bmaMix(S[k],BF[k])}),P=BF.map(b=>b.P);
     if(i>=BURN){
-      const q=new Float64Array(100);for(let n=0;n<100;n++)q[n]=1-(1-X[0].mix[n])*(1-X[1].mix[n])*(1-X[2].mix[n]);
-      const six=new Set(topIdx(q,6));let valid=0,hit=0;
+      for(let n=0;n<100;n++)q[n]=1-(1-X[0].mix[n])*(1-X[1].mix[n])*(1-X[2].mix[n]);
+      const six=new Set(top6(q));let valid=0,hit=0;
       for(let k=0;k<3;k++)if(cur[k]!=null){valid++;if(six.has(cur[k]))hit++;R.n++;if(rank0(X[k].mix,cur[k])<10)R.top10++}
       if(valid){const p0=1-Math.pow(0.94,valid);R.nd++;if(hit>0)R.any6++;R.any0sum+=p0;R.any0var+=p0*(1-p0)}
     }
     for(let k=0;k<3;k++)if(cur[k]!=null){for(let c=0;c<8;c++)S[k].lw[c]=BMA_G*S[k].lw[c]+Math.log(P[k][c][cur[k]]);bmaPush(S[k],cur[k],d.se)}
   });
-  const X=[0,1,2].map(k=>bmaMix(S[k],bmaComps(S[k],seT)));
-  const q=new Float64Array(100);for(let n=0;n<100;n++)q[n]=1-(1-X[0].mix[n])*(1-X[1].mix[n])*(1-X[2].mix[n]);
+  const X=[0,1,2].map(k=>{bmaComps(S[k],seT,BF[k].P);return bmaMix(S[k],BF[k])});
+  for(let n=0;n<100;n++)q[n]=1-(1-X[0].mix[n])*(1-X[1].mix[n])*(1-X[2].mix[n]);
   let ok=q.every(isFinite);
   for(const x of X){let s=0;for(const v of x.mix)s+=v;if(!isFinite(s)||Math.abs(s-1)>1e-6)ok=false}
   const sd=Math.sqrt(R.any0var);
@@ -1096,13 +1195,28 @@ function xcheck(s,se){
   const bset=new Set(B.six.map(x=>x.n));
   return{ok:true,flat,f,B,eng,votes,overlap:f.six.filter(x=>bset.has(x.n)).length,sm:summary(r.R)};
 }
+const xcPend={};
+const xcKey=(s,se)=>s+'|'+se+'|'+ver+'|'+feedVer+'|'+JSON.stringify(U.set);
 function xcheckSafe(s,se){
-  const key=s+'|'+se+'|'+ver+'|'+feedVer+'|'+JSON.stringify(U.set),c=xc[s+se];
+  const key=xcKey(s,se),c=xc[s+se];
   if(c&&c.key===key)return c.v;
-  let v;try{v=xcheck(s,se)}catch(e){v={ok:false,why:'el cruce con los motores falló ('+((e&&e.message)||'error')+').'}}
-  xc[s+se]={key,v};return v;
+  // el cálculo pesado se hace después de pintar la pantalla, para que el teléfono no se quede colgado
+  if(xcPend[s+se]!==key){
+    xcPend[s+se]=key;
+    setTimeout(()=>{
+      if(xcPend[s+se]!==key)return;
+      delete xcPend[s+se];
+      if(xcKey(s,se)===key){
+        let v;try{v=xcheck(s,se)}catch(e){v={ok:false,why:'el cruce con los motores falló ('+((e&&e.message)||'error')+').'}}
+        xc[s+se]={key,v};
+      }
+      if(tab==='fc'||tab==='ana')render();
+    },40);
+  }
+  return{ok:false,pending:true,why:'se está cruzando con los motores…'};
 }
 function xcCard(x){
+  if(x.pending)return'<section class="card"><h2>Cruce con los motores</h2><p class="hint">Calculando… el pronóstico aparece en cuanto termina el cruce.</p></section>';
   if(!x.ok)return'<section class="card"><h2>Cruce con los motores</h2><p class="hint">El pronóstico se retiene hasta que el cruce se complete: '+x.why+'</p></section>';
   const six=new Set(x.f.six.map(p=>p.n));
   const rows=x.eng.map(e=>'<div class="bar"><span>'+e.name+'</span><b>'+e.top.filter(n=>six.has(n)).length+' de 6</b></div>').join('');
@@ -1144,7 +1258,7 @@ function tabForecast(){
   +lastCard()
   +schedCard(false)
   +'<section class="card hero"><div><h2>Tus 6 pares para '+STN[s]+'</h2><p class="hint">Sorteo: '+sessName(s,tg.se)+' · '+fS(tg.date)+' · '+fT(SESS[s][tg.se][1])+' (hora del Este)</p></div>'
-  +(xk.ok?'<div class="six">'+f.six.map((x,i)=>'<div class="pk">'+ball(x.n,'big')+'<b>'+num(x.q*100,1)+'%</b><small>'+x.tag+(x.tag?' · ':'')+xk.votes[i]+'/'+xk.eng.length+'</small></div>').join('')+'</div>':'<div class="banner">Pronóstico retenido: '+xk.why+'</div>')
+  +(xk.ok?'<div class="six">'+f.six.map((x,i)=>'<div class="pk">'+ball(x.n,'big')+'<b>'+num(x.q*100,1)+'%</b><small>'+x.tag+(x.tag?' · ':'')+xk.votes[i]+'/'+xk.eng.length+'</small></div>').join('')+'</div>':'<div class="'+(xk.pending?'flash':'banner')+'">'+(xk.pending?'Cruzando tus 6 pares con los motores… un momento.':'Pronóstico retenido: '+xk.why)+'</div>')
   +'<p class="hint">El porcentaje es la probabilidad estimada de que ese par salga en alguno de los 3 lugares del sorteo (Fijo, Corrido 1 o Corrido 2). Al azar, cualquier par tiene 3,0%.</p>'
   +'<div class="row" style="gap:6px">'+sessChips+'</div>'
   +'<div class="row"><button class="btn" data-act="play"'+(xk.ok?'':' disabled')+'>Jugar estos números</button><button class="btn ghost" data-act="copy"'+(xk.ok?'':' disabled')+'>Copiar</button></div></section>'
@@ -1362,10 +1476,86 @@ function tabMan(){
 }
 
 /* ---------- render y eventos ---------- */
+/* ---------- Jugada: suma de montos y análisis ---------- */
+let jug={nums:'',f:5,c:5,p:5,go:false};
+const money=v=>{v=+v;return isFinite(v)&&v>0?Math.min(v,1e6):0};
+const peso=v=>(Math.round(v*100)/100).toLocaleString('es')+' pesos';
+function jugRead(){
+  const g=id=>{const e=$(id);return e?e.value:null};
+  const a=g('#j-nums'),f=g('#j-f'),c=g('#j-c'),p=g('#j-p');
+  if(a!==null)jug.nums=a;if(f!==null)jug.f=money(f.replace(',','.'));if(c!==null)jug.c=money(c.replace(',','.'));if(p!==null)jug.p=money(p.replace(',','.'));
+}
+function jugParse(t){
+  const raw=String(t).split(/[^0-9]+/).filter(Boolean),ok=[],bad=[];let dup=0;
+  for(const x of raw){if(x.length>2){bad.push(x);continue}const n=+x;if(ok.includes(n)){dup++;continue}ok.push(n)}
+  return{ok:ok.slice(0,40),bad,dup,cut:ok.length>40}
+}
+function jugCost(P){
+  const n=P.ok.length,par=n*(n-1)/2;
+  return{n,par,fi:n*jug.f,co:n*jug.c,pa:par*jug.p,tot:n*jug.f+n*jug.c+par*jug.p};
+}
+function jugSumHTML(){
+  const P=jugParse(jug.nums),C=jugCost(P);
+  if(!P.ok.length)return'<p class="hint">Escribe tus números separados por espacios o comas (ej.: 34 32 28 14) y aquí verás la suma.</p>';
+  let h='<div class="chips">'+P.ok.map(n=>'<div class="pk">'+ball(n,'sm')+'</div>').join('')+'</div>'
+   +'<p class="hint"><b>'+C.n+' números</b> → '+C.n+'×('+C.n+'−1)÷2 = <b>'+C.par+' parlés</b> (candado)</p>'
+   +'<p class="hint">Fijos: '+C.n+' × '+jug.f+' = '+peso(C.fi)+'<br>Corridos: '+C.n+' × '+jug.c+' = '+peso(C.co)+'<br>Parlés: '+C.par+' × '+jug.p+' = '+peso(C.pa)+'</p>'
+   +'<p><b>Total que juegas: '+peso(C.tot)+'</b></p>';
+  if(P.bad.length)h+='<p class="small err">No se entendió: '+P.bad.map(x=>x.replace(/[<>&]/g,'')).join(', ')+' (los números son de 1 o 2 cifras).</p>';
+  if(P.dup)h+='<p class="hint">Se quitaron '+P.dup+' número(s) repetido(s).</p>';
+  if(P.cut)h+='<p class="hint">Se usan solo los primeros 40 números.</p>';
+  return h;
+}
+function jugAnalysis(s,tg){
+  const P=jugParse(jug.nums);if(P.ok.length<1)return'<div class="banner">Escribe al menos un número para analizar.</div>';
+  const xk=xcheckSafe(s,tg.se);
+  if(xk.pending)return'<div class="flash">Cruzando con los motores… un momento.</div>';
+  if(!xk.ok)return'<div class="banner">Análisis retenido: '+xk.why+'</div>';
+  const r=run(s);forecast(r.M);const mix=r.M.mix,N=P.ok,n=N.length;
+  const S=[0,1,2].map(k=>N.reduce((a,x)=>a+mix[k][x],0));
+  const anyP=1-(1-S[0])*(1-S[1])*(1-S[2]),anyR=1-Math.pow(1-n/100,3);
+  const lift=(S[0]+S[1]+S[2])/(3*n/100);
+  const rows=N.map(x=>({x,f:mix[0][x],c1:mix[1][x],c2:mix[2][x],q:1-(1-mix[0][x])*(1-mix[1][x])*(1-mix[2][x])})).sort((a,b)=>b.q-a.q);
+  const pc=v=>num(v*100,2)+'%';
+  const pars=[];let E=0;
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){
+    const a=N[i],b=N[j];let pp=0;
+    for(let u=0;u<3;u++)for(let w=0;w<3;w++)if(u!==w)pp+=mix[u][a]*mix[w][b];
+    pars.push({a,b,pp});E+=pp;
+  }
+  pars.sort((a,b)=>b.pp-a.pp);
+  const Er=pars.length*0.0006;
+  const lvl=lift>=1.15?'Caliente':lift>=1.03?'Tibia':'Normal';
+  const C=jugCost(P);
+  let h='<section class="card hero"><div><h2>Lo que dice CIRCE de tu jugada</h2><p class="hint">'+STN[s]+' · '+sessName(s,tg.se)+' · '+fS(tg.date)+'. Mismo método de los pronósticos, aplicado a tus '+n+' números.</p></div>'
+   +'<div class="six"><div class="pk"><b>'+lvl+'</b><small>entusiasmo</small></div><div class="pk"><b>×'+num(lift,2)+'</b><small>frente al azar</small></div><div class="pk"><b>'+pc(anyP)+'</b><small>algún número sale (azar '+pc(anyR)+')</small></div></div>'
+   +'<p class="hint">Juegas '+peso(C.tot)+'. '+(pars.length?'Algún parlé: '+(E>0?'1 de cada '+Math.round(1/E).toLocaleString('es'):'—')+' (azar: 1 de cada '+Math.round(1/Er).toLocaleString('es')+').':'')+'</p></section>';
+  h+='<section class="card"><h2>Número por número</h2><p class="hint">Probabilidad de cada uno en el Fijo, el Corrido 1 y el Corrido 2. Al azar cada lugar es 1,00%.</p><div class="list">'
+   +rows.map(o=>'<div class="item"><div class="top"><span>'+ball(o.x,'sm')+' &nbsp;Fijo '+pc(o.f)+' · C1 '+pc(o.c1)+' · C2 '+pc(o.c2)+'</span><span class="tag">'+pc(o.q)+'</span></div></div>').join('')+'</div></section>';
+  if(pars.length){
+    h+='<section class="card"><h2>Parlés más favorecidos</h2><p class="hint">Probabilidad de que los dos números salgan en el mismo sorteo. Al azar es 0,06%. Son '+pars.length+' en total; aquí '+(pars.length>8?'los 8 mejores':'se ven todos')+'.</p><div class="list">'
+     +pars.slice(0,8).map(o=>'<div class="item"><div class="top"><span>'+ball(o.a,'sm')+' '+ball(o.b,'sm')+'</span><span class="tag">'+num(o.pp*100,3)+'%</span></div></div>').join('')+'</div></section>';
+  }
+  h+='<p class="hint">Esto es un análisis para darle entusiasmo al juego: no cambia lo que realmente sale. El sorteo es aleatorio y CIRCE mide que no acierta más que el azar.</p>';
+  return h;
+}
+function tabJug(){
+  const s=st(),tg=target();
+  const chips=Object.keys(SESS[s]).map(k=>'<button class="chip" data-act="pse" data-v="'+k+'" aria-pressed="'+(tg.se===k)+'">'+sessName(s,k)+'</button>').join('');
+  const val=v=>String(v).replace('.',',');
+  return'<section class="card"><div><h2>Tu jugada</h2><p class="hint">Escribe tus números y cuánto pones. CIRCE suma el total y analiza la jugada completa para '+STN[s]+'. Cambia de lotería arriba.</p></div>'
+   +'<div class="row" style="gap:6px">'+chips+'</div>'
+   +'<label class="field">Números (separados por espacio o coma)<input id="j-nums" value="'+jug.nums.replace(/[^0-9 ,]/g,'')+'" inputmode="text" placeholder="Ej.: 34 32 28 14" autocomplete="off"></label>'
+   +'<div class="two"><label class="field">Fijo, por número<input id="j-f" inputmode="decimal" value="'+val(jug.f)+'" autocomplete="off"></label><label class="field">Corrido, por número<input id="j-c" inputmode="decimal" value="'+val(jug.c)+'" autocomplete="off"></label></div>'
+   +'<label class="field">Afuera (por cada parlé)<input id="j-p" inputmode="decimal" value="'+val(jug.p)+'" autocomplete="off"></label>'
+   +'<div id="j-sum">'+jugSumHTML()+'</div>'
+   +'<div class="row"><button class="btn" data-act="jugGo">Analizar mi jugada</button><button class="btn ghost sm" data-act="jugClear">Borrar</button></div></section>'
+   +(jug.go?jugAnalysis(s,tg):'');
+}
 function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.t===tab)));
-  document.querySelectorAll('#stseg button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===U.sel)));
-  $('#main').innerHTML=({fc:tabForecast,reg:tabReg,find:tabFind,ana:tabAna,man:tabMan})[tab]();
+  document.querySelectorAll('#stseg button').forEach(b=>b.setAttribute('aria-pressed',String(viewSt!==null&&b.dataset.v===U.sel)));
+  $('#main').innerHTML=({fc:tabForecast,reg:tabReg,jug:tabJug,find:tabFind,ana:tabAna,man:tabMan})[tab]();
   setStatus();
 }
 function arm(b,label,fn,ms){
@@ -1378,18 +1568,20 @@ document.addEventListener('click',e=>{
   const a=b.dataset.act,v=b.dataset.v;
   if(opLock&&MUT.has(a)){toast('Espera un momento: se está guardando un respaldo.');return}
   if(a==='tab'){tab=b.dataset.t;render();window.scrollTo(0,0)}
-  else if(a==='st'){U.sel=v;playSe=null;playDate=null;regSe=null;persist();render()}
+  else if(a==='st'){if(viewSt===v)viewSt=null;else viewSt=v;U.sel=v;playSe=null;playDate=null;regSe=null;persist();render()}
+  else if(a==='jugGo'){jugRead();jug.go=true;render()}
+  else if(a==='jugClear'){jug={nums:'',f:5,c:5,p:5,go:false};render()}
   else if(a==='pse'){playSe=v;render()}
   else if(a==='rse'){regSe=v;regPrev={date:$('#r-date').value};render()}
   else if(a==='fst'){findSt=v;render()}
   else if(a==='play'){
     const tg=target(),f=forecast(run(st()).M);
-    if(!xcheckSafe(st(),tg.se).ok){toast('El pronóstico está retenido hasta completar el cruce.');return}
+    {const xx=xcheckSafe(st(),tg.se);if(!xx.ok){toast(xx.pending?'Espera un momento: se está cruzando con los motores.':'El pronóstico está retenido hasta completar el cruce.');return}}
     U.plays.push({id:'p'+Date.now().toString(36),st:st(),se:tg.se,date:tg.date,picks:f.six.map(x=>x.n),hit:null});
     persist();render();toast('Jugada guardada. Registra el resultado cuando salga.');
   }
   else if(a==='feedup')feedFetch(true);
-  else if(a==='copy'){if(!xcheckSafe(st(),target().se).ok){toast('El pronóstico está retenido hasta completar el cruce.');return}copyText(forecast(run(st()).M).six.map(x=>pad2(x.n)).join(' '),'Pares copiados')}
+  else if(a==='copy'){const xx=xcheckSafe(st(),target().se);if(!xx.ok){toast(xx.pending?'Espera un momento: se está cruzando con los motores.':'El pronóstico está retenido hasta completar el cruce.');return}copyText(forecast(run(st()).M).six.map(x=>pad2(x.n)).join(' '),'Pares copiados')}
   else if(a==='delplay')arm(b,'¿Seguro?',()=>guarded('borrar jugada',()=>{U.plays=U.plays.filter(p=>p.id!==b.dataset.id);persist();render()},'Jugada borrada.'));
   else if(a==='deldraw')arm(b,'¿Seguro?',()=>guarded('borrar registro',()=>{U.extra=U.extra.filter(d=>d.id!==b.dataset.id);persist();render()},'Registro borrado.'));
   else if(a==='savedraw')saveDraw();
@@ -1420,6 +1612,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='r-p3'||t.id==='r-p4'){t.value=t.value.replace(/\D/g,'');previewReg()}
+  if(t.id&&t.id.indexOf('j-')===0&&t.id!=='j-sum'){jugRead();const el=$('#j-sum');if(el)el.innerHTML=jugSumHTML()}
   if(t.type==='range'&&t.nextElementSibling)t.nextElementSibling.textContent=t.value;
 });
 document.addEventListener('change',e=>{
