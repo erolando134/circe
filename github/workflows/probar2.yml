@@ -1,0 +1,36 @@
+name: Probar fuentes 2
+on:
+  workflow_dispatch:
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ver como escriben los numeros
+        run: |
+          python3 - <<'PY'
+          import re, html, urllib.request
+          from html.parser import HTMLParser
+          class T(HTMLParser):
+              def __init__(s): super().__init__(); s.t=[]; s.k=0
+              def handle_starttag(s,g,a):
+                  if g in ('script','style'): s.k+=1
+                  s.t.append(' ')
+              def handle_endtag(s,g):
+                  if g in ('script','style') and s.k: s.k-=1
+                  s.t.append(' ')
+              def handle_data(s,d):
+                  if not s.k: s.t.append(d)
+          U=['https://www.lotteryvalley.com/florida/pick-3','https://www.lotteryvalley.com/florida/pick-4','https://www.lotteryvalley.com/georgia/cash-3','https://www.floridalottery.com/games/draw-games/pick-3','https://www.lottery.com/results/florida/pick-3']
+          for u in U:
+              print('=====',u)
+              try:
+                  h=urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0','Accept':'text/html'}),timeout=10).read().decode('utf-8','replace')
+                  p=T(); p.feed(h); x=re.sub(r'\s+',' ',html.unescape(' '.join(p.t)))
+                  i=x.find('Midday')
+                  print('largo',len(x),'| Midday en',i)
+                  print(x[max(0,i-300):i+700] if i>=0 else x[:600])
+              except Exception as e:
+                  print('NO',e)
+          PY
