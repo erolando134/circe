@@ -1380,14 +1380,32 @@ function bulkImport(){
 }
 
 /* ---------- Buscar ---------- */
+/* ---------- Historial largo (solo para Buscar) ---------- */
+let HISTP=null,histBusy=false,fdCache={k:null,v:null};
+function histLoad(){
+  if(HISTP||histBusy)return;histBusy=true;
+  fetch('historial.json',{cache:'force-cache'}).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{
+    const o={FL:[],GA:[]};
+    for(const s of ['FL','GA'])o[s]=(j[s]||[]).filter(r=>validDate(r[0])&&SESS[s][r[1]]&&(/^\d{3}$/.test(r[2]||'')||/^\d{4}$/.test(r[3]||''))).map(r=>({st:s,date:r[0],se:r[1],p3:/^\d{3}$/.test(r[2]||'')?r[2]:null,p4:/^\d{4}$/.test(r[3]||'')?r[3]:null,time:''}));
+    HISTP=o;fdCache.k=null;if(tab==='find')render();
+  }).catch(()=>{histBusy=false;HISTN=true});
+}
+let HISTN=false;
+function fdraws(s){
+  if(!HISTP)return draws(s);
+  const base=draws(s);
+  if(fdCache.k!==base){const ex=[...base];fdCache={k:base,v:mergeDraws(HISTP,ex)};fdCache.v._b=base}
+  return fdCache.v[s]||base;
+}
 function dayInfo(){
-  const all=[...draws('FL'),...draws('GA')],lo=all.length?all.reduce((a,d)=>d.date<a?d.date:a,'9999'):todayStr(),hi=all.length?all.reduce((a,d)=>d.date>a?d.date:a,'0000'):todayStr();
+  const all=[...fdraws('FL'),...fdraws('GA')],lo=all.length?all.reduce((a,d)=>d.date<a?d.date:a,'9999'):todayStr(),hi=all.length?all.reduce((a,d)=>d.date>a?d.date:a,'0000'):todayStr();
   return{lo,hi};
 }
 const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 let dayV=null;
 function dayCur(){const inf=dayInfo();let v=dayV||inf.hi;if(v>todayStr())v=todayStr();return v}
 function tabFind(){
+  histLoad();
   const chips=[['ALL','Los dos'],['FL','Florida'],['GA','Georgia']].map(x=>'<button class="chip" data-act="fst" data-v="'+x[0]+'" aria-pressed="'+(findSt===x[0])+'">'+x[1]+'</button>').join('');
   const inf=dayInfo(),cur=dayCur(),[cy,cm,cd]=cur.split('-').map(Number),ty=+todayStr().slice(0,4);
   const y0=Math.min(+inf.lo.slice(0,4),cy),ys=[];for(let y=ty;y>=y0;y--)ys.push(y);
@@ -1398,7 +1416,7 @@ function tabFind(){
   return'<section class="card"><div><h2>¿Cuándo salió este número?</h2><p class="hint">Escribe un par (47), un Pick 3 o Cash 3 (147) o un Pick 4 o Cash 4 (4073). Te digo el día, la hora y el año.</p></div>'
   +'<div class="row" style="gap:6px">'+chips+'</div>'
   +'<div class="row" style="flex-wrap:nowrap"><input id="q" inputmode="numeric" maxlength="4" placeholder="Ej.: 47" data-enter="find"><button class="btn" data-act="find">Buscar</button></div><div id="fout">'+findOut+'</div></section>'
-  +'<section class="card"><div><h2>Ver un día completo</h2><p class="hint">Elige el día, el mes y el año. Hay resultados guardados desde '+fS(inf.lo)+'.</p></div>'
+  +'<section class="card"><div><h2>Ver un día completo</h2><p class="hint">Elige el día, el mes y el año. Hay resultados guardados desde '+fS(inf.lo)+(HISTP?'.':(HISTN?'. (El historial largo no se pudo cargar; hay conexión?)':'. Cargando el historial largo…'))+'</p></div>'
   +'<div class="row" style="flex-wrap:nowrap;gap:6px"><select id="qd-d" data-dsel="1" aria-label="Día">'+optD+'</select><select id="qd-m" data-dsel="1" aria-label="Mes" style="flex:2">'+optM+'</select><select id="qd-y" data-dsel="1" aria-label="Año">'+optY+'</select></div>'
   +'<div class="row" style="gap:6px"><button class="btn ghost sm" data-act="dayprev">← Día anterior</button><button class="btn ghost sm" data-act="daynext">Día siguiente →</button><button class="btn ghost sm" data-act="daylast">Último día</button></div>'
   +'<div id="dout">'+dayHTML()+'</div></section>';
@@ -1409,7 +1427,7 @@ function doFind(){
   if(![2,3,4].includes(v.length)){findOut='<p class="hint">Escribe 2, 3 o 4 cifras.</p>';$('#fout').innerHTML=findOut;return}
   const sts=findSt==='ALL'?['FL','GA']:[findSt];
   for(const s of sts){
-    const D=draws(s),h=numberStats(D,{len:v.length,v});
+    const D=fdraws(s),h=numberStats(D,{len:v.length,v});
     const label=v.length===2?'el par '+v:v.length===3?'el '+GAMEN[s][0]+' '+v:'el '+GAMEN[s][1]+' '+v;
     html+='<div class="item"><h3>'+STN[s]+'</h3>';
     if(!h.length){html+='<p class="hint">'+label+' no ha salido en los '+D.length+' sorteos registrados (desde '+fS(D[0].date)+').</p></div>';continue}
@@ -1434,7 +1452,7 @@ function dayHTML(){
   const v=dayCur();
   let html='';
   for(const s of ['FL','GA']){
-    const L=draws(s).filter(d=>d.date===v);
+    const L=fdraws(s).filter(d=>d.date===v);
     html+='<div class="item"><h3>'+STN[s]+'</h3>'+(L.length?L.map(d=>'<div class="top"><span>'+sessName(s,d.se)+' · '+fT(drawTime(d))+'</span><span>'+(d.p3?GAMEN[s][0]+' '+d.p3:'')+(d.p4?' · '+GAMEN[s][1]+' '+d.p4:'')+'</span></div><div class="chips">'+pairsOf(d).map((x,k)=>x==null?'':'<span class="tag">'+SLOTN[k]+' '+pad2(x)+'</span>').join('')+'</div>').join(''):'<p class="hint">No hay sorteos registrados ese día.</p>')+'</div>';
   }
   return'<p class="hint">'+fL(v)+'</p>'+html;
