@@ -959,13 +959,41 @@ function lastCard(){
   }
   return h+'</section>';
 }
+/* ---------- Hora de Cuba fija (no depende de la tabla del teléfono) + estado del robot ---------- */
+let cubaOff='4';try{const c=localStorage.getItem('circe-cuba');if(c==='4'||c==='5')cubaOff=c}catch(e){}
+const cubaZone=()=>cubaOff==='5'?'Etc/GMT+5':'Etc/GMT+4';
+function cubaSet(v){if(v!=='4'&&v!=='5')return;cubaOff=v;try{localStorage.setItem('circe-cuba',v)}catch(e){}}
+const robotInfo={at:0,ok:null,tried:0,busy:false,fail:false};
+async function robotFetch(manual){
+  if(robotInfo.busy)return;if(!manual&&Date.now()-robotInfo.tried<240e3)return;
+  if(!/\.github\.io$/.test(location.hostname))return;
+  const rp=location.pathname.split('/').filter(Boolean)[0];if(!rp)return;
+  robotInfo.busy=true;robotInfo.tried=Date.now();
+  try{
+    const ctl=typeof AbortController!=='undefined'?new AbortController():null,tm=setTimeout(()=>{if(ctl)ctl.abort()},8000);
+    const r=await fetch('https://api.github.com/repos/'+location.hostname.split('.')[0]+'/'+rp+'/actions/workflows/actualizar.yml/runs?per_page=5',{cache:'no-store',signal:ctl?ctl.signal:undefined});
+    clearTimeout(tm);if(!r.ok)throw 0;
+    const j=await r.json(),L=(j.workflow_runs||[]).filter(x=>x.status==='completed');
+    if(L.length){robotInfo.at=Date.parse(L[0].updated_at)||0;robotInfo.ok=L[0].conclusion==='success'}
+    robotInfo.fail=false;
+  }catch(e){robotInfo.fail=true}
+  robotInfo.busy=false;
+  if(tab==='fc'||tab==='ana')render();
+}
+function robotMsg(){
+  if(!robotInfo.at)return robotInfo.fail?'<p class="hint small">No se pudo consultar cuándo revisó el robot por última vez.</p>':'';
+  const mins=Math.max(0,Math.round((Date.now()-robotInfo.at)/60000));
+  const hh=new Date(robotInfo.at).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit',timeZone:cubaZone()});
+  const ago=mins<1?'hace menos de 1 minuto':mins<60?'hace '+mins+' min':'hace '+Math.floor(mins/60)+' h '+(mins%60)+' min';
+  return'<p class="hint small">El robot revisó las fuentes por última vez a las '+hh+' (hora de Cuba), '+ago+(robotInfo.ok?'.':'. Esa revisión terminó con error.')+' Si un sorteo no aparece, normalmente la fuente todavía no lo publicó.</p>';
+}
 function schedCard(withStudy){
   let h='<section class="card"><div><h2>Próximas salidas'+(viewSt?' · '+STN[viewSt]:'')+'</h2><p class="hint">Sorteos programados de Florida y Georgia, en hora del Este y en hora de Cuba. Cada resultado que registres o que llegue en la actualización entra en las estadísticas y en el estudio de los siguientes.</p></div>';
   for(const s of viewList()){
     h+='<h3>'+STN[s]+'</h3><div class="list">';
     let first=true;
     for(const r of schedRows(s)){
-      const loc=etToDate(r.date,r.hhmm).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit',timeZone:'America/Havana'});
+      const loc=etToDate(r.date,r.hhmm).toLocaleTimeString('es',{hour:'numeric',minute:'2-digit',timeZone:cubaZone()});
       let tag,body='';
       if(r.status==='done'){tag='<span class="tag ok">Ya salió</span>';body='<div class="chips">'+pairsOf(r.d).map((x,k)=>x==null?'':'<div class="pk">'+ball(x,'sm')+'<small>'+SLOTN[k]+'</small></div>').join('')+'</div>'}
       else{
@@ -980,7 +1008,7 @@ function schedCard(withStudy){
     }
     h+='</div>';
   }
-  return h+'<div class="row"><button class="btn ghost sm" data-act="feedup"'+(feedInfo.busy?' disabled':'')+'>Actualizar resultados</button></div><p class="hint">'+feedMsg()+'</p></section>';
+  return h+'<div class="row" style="gap:6px"><span class="hint" style="margin:0">Mi hora de Cuba:</span><button class="chip" data-act="cuba" data-v="4" aria-pressed="'+(cubaOff==='4')+'">UTC-4 (verano)</button><button class="chip" data-act="cuba" data-v="5" aria-pressed="'+(cubaOff==='5')+'">UTC-5</button></div>'+robotMsg()+'<div class="row"><button class="btn ghost sm" data-act="feedup"'+(feedInfo.busy?' disabled':'')+'>Actualizar resultados</button></div><p class="hint">'+feedMsg()+'</p></section>';
 }
 /* archivo results.json: se valida fila por fila y nunca toca tus datos ni la nube */
 function feedClean(o){
@@ -1037,9 +1065,9 @@ async function feedFetch(manual){
 }
 function feedBoot(){
   try{const raw=localStorage.getItem(FEEDK);if(raw){const o=JSON.parse(raw),c=feedClean({draws:o.draws,updated:o.upd});if(c)feedApply(c,o.at)}}catch(e){}
-  feedFetch(false);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()-(feedInfo.tried||0)>90e3)feedFetch(false)});
-  setInterval(()=>{if(document.visibilityState==='visible'&&Date.now()-(feedInfo.tried||0)>150e3)feedFetch(false)},60e3);
+  feedFetch(false);robotFetch(false);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){robotFetch(false);if(Date.now()-(feedInfo.tried||0)>90e3)feedFetch(false)}});
+  setInterval(()=>{if(document.visibilityState==='visible'){robotFetch(false);if(Date.now()-(feedInfo.tried||0)>150e3)feedFetch(false)}},60e3);
 }
 
 /* ---------- la maga: avisa de resultados nuevos y celebra los aciertos ---------- */
@@ -1404,6 +1432,29 @@ function dayInfo(){
 const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
 let dayV=null;
 function dayCur(){const inf=dayInfo();let v=dayV||inf.hi;if(v>todayStr())v=todayStr();return v}
+let parleOut='';
+function doParle(){
+  const a=($('#pa').value||'').replace(/\D/g,''),b=($('#pb').value||'').replace(/\D/g,'');
+  const o=$('#pout');
+  if(a.length!==2||b.length!==2){parleOut='<p class="hint">Escribe dos números de 2 cifras, por ejemplo 34 y 32.</p>';o.innerHTML=parleOut;return}
+  if(a===b){parleOut='<p class="hint">Los dos números deben ser distintos.</p>';o.innerHTML=parleOut;return}
+  const sts=findSt==='ALL'?['FL','GA']:[findSt];let html='';
+  for(const s of sts){
+    const D=fdraws(s),hits=[];let valid=0;
+    for(const d of D){
+      const pr=pairsOf(d).filter(x=>x!=null).map(pad2);
+      if(pr.length===3){valid++;if(pr.includes(a)&&pr.includes(b))hits.push(d)}
+    }
+    html+='<div class="item"><h3>'+STN[s]+'</h3>';
+    if(!hits.length){html+='<p class="hint">El parlé '+a+' y '+b+' no ha salido en los '+valid+' sorteos completos registrados (desde '+fS(D[0].date)+').</p></div>';continue}
+    const last=hits[hits.length-1],days=Math.round((dObj(todayStr())-dObj(last.date))/86400000);
+    const esp=valid*3/4950;
+    html+='<div class="row"><span class="ball">'+a+'</span><span class="ball">'+b+'</span><div><b>Salió '+hits.length+' '+(hits.length===1?'vez':'veces')+' en '+valid+' sorteos</b><div class="hint">Última vez: '+fL(last.date)+', '+fT(drawTime(last))+' · hace '+days+' '+(days===1?'día':'días')+'. Al azar se esperaban unas '+num(esp,1)+'.</div></div></div>'
+      +'<div class="occ">'+hits.slice().reverse().slice(0,40).map(d=>'<span>'+fS(d.date)+' · '+sessName(s,d.se)+'<br><small class="hint">'+pairsOf(d).map((x,k)=>SLOTN[k]+' '+pad2(x)).join(' · ')+'</small></span><span>'+fT(drawTime(d))+'</span>').join('')+'</div>'+(hits.length>40?'<p class="hint small">Mostrando las 40 más recientes.</p>':'')+'</div>';
+  }
+  parleOut=html+'<p class="hint small">Cuenta cuando los dos números salen en el mismo sorteo, en cualquiera de sus 3 lugares (Fijo, Corrido 1 o Corrido 2). Horas del Este (ET).</p>';
+  o.innerHTML=parleOut;
+}
 function tabFind(){
   histLoad();
   const chips=[['ALL','Los dos'],['FL','Florida'],['GA','Georgia']].map(x=>'<button class="chip" data-act="fst" data-v="'+x[0]+'" aria-pressed="'+(findSt===x[0])+'">'+x[1]+'</button>').join('');
@@ -1416,6 +1467,8 @@ function tabFind(){
   return'<section class="card"><div><h2>¿Cuándo salió este número?</h2><p class="hint">Escribe un par (47), un Pick 3 o Cash 3 (147) o un Pick 4 o Cash 4 (4073). Te digo el día, la hora y el año.</p></div>'
   +'<div class="row" style="gap:6px">'+chips+'</div>'
   +'<div class="row" style="flex-wrap:nowrap"><input id="q" inputmode="numeric" maxlength="4" placeholder="Ej.: 47" data-enter="find"><button class="btn" data-act="find">Buscar</button></div><div id="fout">'+findOut+'</div></section>'
+  +'<section class="card"><div><h2>¿Cuándo salió este parlé?</h2><p class="hint">Escribe dos números de 2 cifras. Te digo cuántas veces salieron juntos en el mismo sorteo.</p></div>'
+  +'<div class="row" style="flex-wrap:nowrap;gap:6px"><input id="pa" inputmode="numeric" maxlength="2" placeholder="34" data-enter="parle"><input id="pb" inputmode="numeric" maxlength="2" placeholder="32" data-enter="parle"><button class="btn" data-act="parle">Buscar</button></div><div id="pout">'+parleOut+'</div></section>'
   +'<section class="card"><div><h2>Ver un día completo</h2><p class="hint">Elige el día, el mes y el año. Hay resultados guardados desde '+fS(inf.lo)+(HISTP?'.':(HISTN?'. (El historial largo no se pudo cargar; hay conexión?)':'. Cargando el historial largo…'))+'</p></div>'
   +'<div class="row" style="flex-wrap:nowrap;gap:6px"><select id="qd-d" data-dsel="1" aria-label="Día">'+optD+'</select><select id="qd-m" data-dsel="1" aria-label="Mes" style="flex:2">'+optM+'</select><select id="qd-y" data-dsel="1" aria-label="Año">'+optY+'</select></div>'
   +'<div class="row" style="gap:6px"><button class="btn ghost sm" data-act="dayprev">← Día anterior</button><button class="btn ghost sm" data-act="daynext">Día siguiente →</button><button class="btn ghost sm" data-act="daylast">Último día</button></div>'
@@ -1901,13 +1954,15 @@ document.addEventListener('click',e=>{
     U.plays.push({id:'p'+Date.now().toString(36),st:st(),se:tg.se,date:tg.date,picks:f.six.map(x=>x.n),hit:null});
     persist();render();toast('Jugada guardada. Registra el resultado cuando salga.');
   }
-  else if(a==='feedup')feedFetch(true);
+  else if(a==='feedup'){feedFetch(true);robotFetch(true)}
+  else if(a==='cuba'){cubaSet(v);render()}
   else if(a==='copy'){const xx=xcheckSafe(st(),target().se);if(!xx.ok){toast(xx.pending?'Espera un momento: se está cruzando con los motores.':'El pronóstico está retenido hasta completar el cruce.');return}copyText(forecast(run(st()).M).six.map(x=>pad2(x.n)).join(' '),'Pares copiados')}
   else if(a==='delplay')arm(b,'¿Seguro?',()=>guarded('borrar jugada',()=>{U.plays=U.plays.filter(p=>p.id!==b.dataset.id);persist();render()},'Jugada borrada.'));
   else if(a==='deldraw')arm(b,'¿Seguro?',()=>guarded('borrar registro',()=>{U.extra=U.extra.filter(d=>d.id!==b.dataset.id);persist();render()},'Registro borrado.'));
   else if(a==='savedraw')saveDraw();
   else if(a==='bulk')bulkImport();
   else if(a==='find')doFind();
+  else if(a==='parle')doParle();
   else if(a==='day')doDay();
   else if(a==='dayprev')dayShift(-1);
   else if(a==='daynext')dayShift(1);
@@ -1933,7 +1988,8 @@ document.addEventListener('click',e=>{
   else if(a==='wipe')arm(b,'¿Borrar todo?',()=>guarded('borrar todo',()=>{const s=U.sel;U=blank();U.sel=s;persist();render()},'Tus datos se borraron. La base incluida sigue ahí.'));
 });
 document.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.dsel)daySel()});
-document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.enter==='find'){e.preventDefault();doFind()}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.enter==='find'){e.preventDefault();doFind()}
+if(e.key==='Enter'&&e.target.dataset&&e.target.dataset.enter==='parle'){e.preventDefault();doParle()}});
 document.addEventListener('input',e=>{
   const t=e.target;
   if(t.id==='r-p3'||t.id==='r-p4'){t.value=t.value.replace(/\D/g,'');previewReg()}
